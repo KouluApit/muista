@@ -17,7 +17,7 @@
 :root{color-scheme:light dark;
   --bg:light-dark(#ffffff,#000000);--ink:light-dark(#111111,#ffffff);--acc:light-dark(#0b3d91,#ffd84d);
   --line:light-dark(#c4c4c4,#4d4d4d);--muted:light-dark(#454545,#cccccc);--ini:light-dark(#eef3fb,#1a1a0a);
-  --danger:light-dark(#a00000,#ff9b9b);--fs:26px;--sticky:80px;
+  --danger:light-dark(#a00000,#ff9b9b);--flag:light-dark(#a14a00,#ffb74d);--onflag:light-dark(#ffffff,#000000);--fs:26px;--sticky:80px;
   --font:"Atkinson Hyperlegible",Verdana,Tahoma,sans-serif}
 *{box-sizing:border-box;min-width:0}
 html{scroll-padding-top:var(--sticky)}
@@ -67,7 +67,11 @@ section.tool{margin-bottom:2em}
 .ptext .meta{letter-spacing:0;word-spacing:0;padding-bottom:.6em;margin-bottom:.8em;border-bottom:3px solid var(--line)}
 .p{display:block;text-align:left;border-left:6px solid var(--line);padding:.35em 0 .35em .6em;margin:0 0 .8em;cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation;overflow-wrap:anywhere}
 .p.has-i{border-left-color:var(--acc)}
-.n{font-weight:700;color:var(--acc);margin-right:.35em}
+.n{font:700 1em/1.2 var(--font);letter-spacing:0;color:var(--acc);background:var(--bg);border:2px solid var(--line);border-radius:8px;min-width:1.8em;min-height:1.6em;padding:0 .25em;margin-right:.4em;cursor:pointer;vertical-align:baseline}
+.n[aria-pressed=true],.flagbtn[aria-pressed=true]{background:var(--flag);border-color:var(--flag);color:var(--onflag)}
+.n[aria-pressed=true]::before{content:"⚑ "}
+.flagbtn{border-color:var(--flag);color:var(--flag);letter-spacing:0;word-spacing:0}
+.flagmeta{display:block;color:var(--flag);font-weight:700;font-size:17px;margin-top:2px}
 .s{border-radius:4px;-webkit-box-decoration-break:clone;box-decoration-break:clone}
 .s.i{background:var(--ini);box-shadow:0 0 0 2px var(--ini)}
 .ini{display:none}.s.i .ini{display:inline}.s.i .full{display:none}
@@ -80,9 +84,9 @@ body.sent .s{text-decoration:underline dotted var(--line);text-underline-offset:
 <div id="app"></div>
 <script>
 'use strict';
-const VERSION = '0.4 (27.11.2026)';
+const VERSION = '0.5 (1.12.2026)';
 const KEY = 'muista-data', PKEY = 'muista-prefs';
-const COLLS = ['shelves', 'texts', 'notes', 'log'];
+const COLLS = ['shelves', 'texts', 'notes', 'log', 'flags'];
 const app = document.getElementById('app');
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -91,7 +95,7 @@ const uid = () => (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : D
 const now = () => Date.now();
 
 /* ---------- data: one plain JSON document; every record has id + updated; deletions are tombstones ---------- */
-const emptyDb = () => ({format: 'muista', version: 1, shelves: [], texts: [], notes: [], log: []});
+const emptyDb = () => ({format: 'muista', version: 1, shelves: [], texts: [], notes: [], log: [], flags: []});
 function normalizeDb(d) {
   const o = emptyDb();
   for (const k of COLLS) o[k] = Array.isArray(d[k]) ? d[k].filter(r => r && typeof r.id === 'string') : [];
@@ -163,6 +167,20 @@ const fi = (n, one, many) => n === 1 ? '1 ' + one : n + ' ' + many;
 function practiceStats(textId) {
   const L = live('log').filter(e => e.textId === textId);
   return {count: L.length, last: L.reduce((m, e) => Math.max(m, e.at || 0), 0)};
+}
+/* "kerrattava" flags: one record per marked text (para null) or paragraph (index); own collection so they merge independently of text edits */
+const flagId = (textId, p) => textId + '#' + (p === null ? 'koko' : p);
+const isFlagged = (textId, p) => !!byId('flags', flagId(textId, p));
+function setFlag(textId, p, on) {
+  if (on) put('flags', {id: flagId(textId, p), textId, para: p, at: now()}); else remove('flags', flagId(textId, p));
+  return save();
+}
+function flagLine(textId) {
+  const f = live('flags').filter(x => x.textId === textId), parts = [];
+  if (f.some(x => x.para === null)) parts.push('koko teksti');
+  const n = f.filter(x => x.para !== null).length;
+  if (n) parts.push(fi(n, 'kappale', 'kappaletta'));
+  return parts.length ? '⚑ Kerrattavana: ' + parts.join(', ') : '';
 }
 function metaLine(id) {
   const s = practiceStats(id);
@@ -267,6 +285,8 @@ function summary(st) {
   if (N.removed) p.push(fi(N.removed, 'poistettu muistiinpano', 'poistettua muistiinpanoa'));
   if (L.added) p.push(fi(L.added, 'uusi harjoituskerta', 'uutta harjoituskertaa'));
   if (L.removed) p.push(fi(L.removed, 'peruttu harjoituskerta', 'peruttua harjoituskertaa'));
+  if (st.flags.added) p.push(fi(st.flags.added, 'uusi kerrattava-merkintä', 'uutta kerrattava-merkintää'));
+  if (st.flags.removed) p.push(fi(st.flags.removed, 'poistettu kerrattava-merkintä', 'poistettua kerrattava-merkintää'));
   return p.length ? 'Palautus valmis: ' + p.join(', ') + '.' : 'Varmuuskopiossa ei ollut mitään uutta tälle laitteelle.';
 }
 function pickAndImport(onDone) {
@@ -278,7 +298,7 @@ function pickAndImport(onDone) {
     if (!f) return;
     let obj;
     try { obj = JSON.parse(await f.text()); } catch (e) { obj = null; }
-    if (!obj || obj.format !== 'muista' || !COLLS.every(k => Array.isArray(obj[k]))) {
+    if (!obj || obj.format !== 'muista' || !COLLS.every(k => obj[k] === undefined || Array.isArray(obj[k]))) {
       onDone('Tiedostoa ei voitu lukea Muistan varmuuskopiona. Valitse tiedosto, jonka nimi alkaa ”muista-”.'); return;
     }
     if ((obj.version || 1) > 1) { onDone('Varmuuskopio on tehty Muistan uudemmalla versiolla. Päivitä sovellus ensin.'); return; }
@@ -337,13 +357,14 @@ function viewLibrary() {
       <p class="msg" id="impmsg" role="status"></p></div>`;
   } else {
     h += `<p><a class="b primary" href="#/uusi">Lisää teksti</a></p>`;
+    const byTitle = (a, b) => a.title.localeCompare(b.title, 'fi', {numeric: true});
+    const row = t => { const fl = flagLine(t.id); return `<li><a class="row" href="#/teksti/${esc(t.id)}"><span class="tt">${esc(t.title)}</span><span class="meta">${metaLine(t.id)}</span>${fl ? `<span class="flagmeta">${fl}</span>` : ''}</a></li>`; };
+    const flagged = texts.filter(t => flagLine(t.id)).sort(byTitle);
+    if (flagged.length) h += `<section><h2>⚑ Kerrattavat</h2><ul class="texts">${flagged.map(row).join('')}</ul></section>`;
     for (const g of groups) {
       h += `<section><h2>${esc(g.s.name)}</h2>`;
       if (g.list.length) {
-        h += '<ul class="texts">';
-        for (const t of g.list.sort((a, b) => a.title.localeCompare(b.title, 'fi', {numeric: true})))
-          h += `<li><a class="row" href="#/teksti/${esc(t.id)}"><span class="tt">${esc(t.title)}</span><span class="meta">${metaLine(t.id)}</span></a></li>`;
-        h += '</ul>';
+        h += '<ul class="texts">' + g.list.sort(byTitle).map(row).join('') + '</ul>';
       } else h += `<p class="empty">Ei vielä tekstejä. <a href="#/uusi/${esc(g.s.id)}">Lisää teksti tähän hyllyyn</a></p>`;
       h += '</section>';
     }
@@ -366,10 +387,11 @@ function viewPractice(id) {
   const paras = parseBody(t.body);
   let h = bar(`<a class="b quiet" href="#/">← Hylly</a><span class="sep"></span><button type="button" class="b mode" data-m="full">Teksti</button><button type="button" class="b mode" data-m="ini">Alkukirjaimet</button>`);
   h += `<main class="wrap"><div class="ctl"><button type="button" class="b gr" data-g="p">Kappale</button><button type="button" class="b gr" data-g="s">Virke</button><span class="sep"></span><button type="button" class="b quiet sz" data-d="-3" aria-label="Pienempi teksti">A−</button><button type="button" class="b quiet sz" data-d="3" aria-label="Suurempi teksti">A+</button></div>
-  <p class="hint">Napauta tekstiä: se vaihtuu alkukirjaimiksi ja takaisin. Kappale vaihtaa koko kappaleen, Virke yhden virkkeen kerrallaan (kaksoispiste päättää virkkeen, ja sulkeet ovat oma osansa, paitsi lähdeviitteet). Teksti ja Alkukirjaimet ylhäällä vaihtavat koko tekstin.</p>
-  <article class="ptext">${shelf ? `<p class="kicker">${esc(shelf.name)}</p>` : ''}<h1>${esc(t.title)}</h1><p class="meta" id="pmeta">${metaLine(t.id)}</p>`;
+  <p class="hint">Napauta tekstiä: se vaihtuu alkukirjaimiksi ja takaisin. Kappale vaihtaa koko kappaleen, Virke yhden virkkeen kerrallaan (kaksoispiste päättää virkkeen, ja sulkeet ovat oma osansa, paitsi lähdeviitteet). Teksti ja Alkukirjaimet ylhäällä vaihtavat koko tekstin. Kappaleen numero merkitsee kappaleen kerrattavaksi.</p>
+  <article class="ptext">${shelf ? `<p class="kicker">${esc(shelf.name)}</p>` : ''}<h1>${esc(t.title)}</h1><p class="meta" id="pmeta">${metaLine(t.id)}</p>
+  <p><button type="button" class="b flagbtn" id="flagall" aria-pressed="${isFlagged(t.id, null)}">⚑ Kerrattava</button></p>`;
   paras.forEach((p, i) => {
-    h += `<div class="p" role="button" tabindex="0" aria-label="Kappale ${i + 1}"><span class="n">${i + 1}</span>`;
+    h += `<div class="p" role="button" tabindex="0" aria-label="Kappale ${i + 1}"><button type="button" class="n" data-p="${i}" aria-pressed="${isFlagged(t.id, i)}" aria-label="Kappale ${i + 1}: merkitse kerrattavaksi">${i + 1}</button>`;
     h += p.map(s => `<span class="s"><span class="full">${s.html}</span><span class="ini">${esc(s.ini)}</span></span>`).join(' ');
     h += '</div>';
   });
@@ -404,8 +426,14 @@ function viewPractice(id) {
   };
   pEls.forEach(p => {
     p.addEventListener('click', e => act(p, e.target));
-    p.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); act(p, null); } });
+    p.addEventListener('keydown', e => { if (e.target === p && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); act(p, null); } });
   });
+  const toggleFlag = (btn, p) => {
+    const on = btn.getAttribute('aria-pressed') !== 'true';
+    if (setFlag(t.id, p, on)) btn.setAttribute('aria-pressed', String(on));
+  };
+  $$('.n').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); toggleFlag(b, Number(b.dataset.p)); }));
+  $('#flagall').addEventListener('click', e => toggleFlag(e.currentTarget, null));
   const logmsg = $('#logmsg');
   $('#log').addEventListener('click', () => {
     const ev = {id: uid(), textId: t.id, at: now(), mode: usedIni ? 'ini' : 'full'};
