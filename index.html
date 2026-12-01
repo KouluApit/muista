@@ -67,6 +67,9 @@ section.tool{margin-bottom:2em}
 .ptext .meta{letter-spacing:0;word-spacing:0;padding-bottom:.6em;margin-bottom:.8em;border-bottom:3px solid var(--line)}
 .p{display:block;text-align:left;border-left:6px solid var(--line);padding:.35em 0 .35em .6em;margin:0 0 .8em;cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation;overflow-wrap:anywhere}
 .p.has-i{border-left-color:var(--acc)}
+.ptext .ph{font-size:var(--fs);line-height:1.35;letter-spacing:.02em;word-spacing:.1em;margin:1.6em 0 .5em;padding-bottom:.2em;border-bottom:2px solid var(--line);overflow-wrap:anywhere}
+.fx,.pfx{font-weight:700}
+.pfx{margin:0 0 .8em;padding-left:calc(.6em + 6px);overflow-wrap:anywhere}
 .n{font:700 1em/1.2 var(--font);letter-spacing:0;color:var(--acc);background:var(--bg);border:2px solid var(--line);border-radius:8px;min-width:1.8em;min-height:1.6em;padding:0 .25em;margin-right:.4em;cursor:pointer;vertical-align:baseline}
 .n[aria-pressed=true],.flagbtn[aria-pressed=true]{background:var(--flag);border-color:var(--flag);color:var(--onflag)}
 .n[aria-pressed=true]::before{content:"⚑ "}
@@ -84,7 +87,7 @@ body.sent .s{text-decoration:underline dotted var(--line);text-underline-offset:
 <div id="app"></div>
 <script>
 'use strict';
-const VERSION = '0.5 (1.12.2026)';
+const VERSION = '0.6 (1.12.2026)';
 const KEY = 'muista-data', PKEY = 'muista-prefs';
 const COLLS = ['shelves', 'texts', 'notes', 'log', 'flags'];
 const app = document.getElementById('app');
@@ -247,19 +250,45 @@ function initSeg(seg) {
 const initToken = tok => ALNUM.test(tok) ? tok.split(/([-\/])/).map(x => (x === '-' || x === '/') ? x : initSeg(x)).join('') : tok;
 const initials = s => s.replace(/_/g, '').split(/\s+/).filter(Boolean).map(initToken).join(' ');
 /* paragraphs → sentences → {html, ini}; italics may run across sentence boundaries */
+function italicHtml(s, st) {
+  const parts = s.split('_');
+  let html = st.ital ? '<i>' : '';
+  parts.forEach((part, i) => {
+    if (i > 0) { st.ital = !st.ital; html += st.ital ? '<i>' : '</i>'; }
+    html += esc(part);
+  });
+  if (st.ital) html += '</i>';
+  return html;
+}
+/* Each line becomes a block:
+   '# …'            → {type:'h'}      a heading that is always visible
+   only {…} text    → {type:'fixed'}  a line that is always visible
+   otherwise        → {type:'p', segs} segments to memorise; text in {braces} stays visible (fixed) */
 function parseBody(body) {
-  return body.split(/\n+/).map(l => l.trim()).filter(Boolean).map(par => {
-    let ital = false;
-    return splitSentences(par).flatMap(splitParens).map(s => {
-      const parts = s.split('_');
-      let html = ital ? '<i>' : '';
-      parts.forEach((part, i) => {
-        if (i > 0) { ital = !ital; html += ital ? '<i>' : '</i>'; }
-        html += esc(part);
-      });
-      if (ital) html += '</i>';
-      return {html, ini: initials(s)};
-    });
+  return body.split(/\n+/).map(l => l.trim()).filter(Boolean).map(line => {
+    const st = {ital: false};
+    if (/^#\s+/.test(line)) return {type: 'h', html: italicHtml(line.replace(/^#\s+/, '').replace(/[{}]/g, ''), st)};
+    const segs = [];
+    const free = s => {
+      s = s.trim();
+      if (!s) return;
+      if (!ALNUM.test(s) && segs.length) {   // lone punctuation after a {…} part stays attached to it
+        const prev = segs[segs.length - 1];
+        prev.html += italicHtml(s, st);
+        if (!prev.fixed) prev.ini += s;
+        return;
+      }
+      splitSentences(s).flatMap(splitParens).forEach(x => segs.push({fixed: false, html: italicHtml(x, st), ini: initials(x)}));
+    };
+    const re = /\{([^{}]*)\}/g;
+    let last = 0, m;
+    while ((m = re.exec(line))) {
+      free(line.slice(last, m.index));
+      if (m[1].trim()) segs.push({fixed: true, html: italicHtml(m[1].trim(), st)});
+      last = re.lastIndex;
+    }
+    free(line.slice(last));
+    return segs.some(s => !s.fixed) ? {type: 'p', segs} : {type: 'fixed', html: segs.map(s => s.html).join(' ')};
   });
 }
 
@@ -390,9 +419,14 @@ function viewPractice(id) {
   <p class="hint">Napauta tekstiä: se vaihtuu alkukirjaimiksi ja takaisin. Kappale vaihtaa koko kappaleen, Virke yhden virkkeen kerrallaan (kaksoispiste päättää virkkeen, ja sulkeet ovat oma osansa, paitsi lähdeviitteet). Teksti ja Alkukirjaimet ylhäällä vaihtavat koko tekstin. Kappaleen numero merkitsee kappaleen kerrattavaksi.</p>
   <article class="ptext">${shelf ? `<p class="kicker">${esc(shelf.name)}</p>` : ''}<h1>${esc(t.title)}</h1><p class="meta" id="pmeta">${metaLine(t.id)}</p>
   <p><button type="button" class="b flagbtn" id="flagall" aria-pressed="${isFlagged(t.id, null)}">⚑ Kerrattava</button></p>`;
-  paras.forEach((p, i) => {
+  let k = 0;   // paragraph numbers (and flags) count only paragraphs with something to memorise
+  paras.forEach(b => {
+    if (b.type === 'h') { h += `<h2 class="ph">${b.html}</h2>`; return; }
+    if (b.type === 'fixed') { h += `<p class="pfx">${b.html}</p>`; return; }
+    const i = k++;
     h += `<div class="p" role="button" tabindex="0" aria-label="Kappale ${i + 1}"><button type="button" class="n" data-p="${i}" aria-pressed="${isFlagged(t.id, i)}" aria-label="Kappale ${i + 1}: merkitse kerrattavaksi">${i + 1}</button>`;
-    h += p.map(s => `<span class="s"><span class="full">${s.html}</span><span class="ini">${esc(s.ini)}</span></span>`).join(' ');
+    h += b.segs.map(s => s.fixed ? `<span class="fx">${s.html}</span>`
+      : `<span class="s"><span class="full">${s.html}</span><span class="ini">${esc(s.ini)}</span></span>`).join(' ');
     h += '</div>';
   });
   h += `</article><div class="done"><button type="button" class="b primary big" id="log">Kirjaa harjoituskerta</button>
@@ -419,6 +453,7 @@ function viewPractice(id) {
   grs.forEach(b => b.addEventListener('click', () => setGran(b.dataset.g)));
   const act = (p, target) => {
     if (window.getSelection && String(window.getSelection()).length) return;
+    if (prefs.gran === 's' && target && target.closest('.fx')) return;   // always-visible text: nothing to switch
     const sent = target && target.closest('.s');
     if (prefs.gran === 's' && sent) { sent.classList.toggle('i'); if (sent.classList.contains('i')) usedIni = true; mark(p); }
     else setP(p, !!p.querySelector('.s:not(.i)'));
@@ -465,6 +500,7 @@ function viewEditor(id, shelfHint) {
     <div id="newshelfwrap"${shelves.length ? ' hidden' : ''}><label class="f" for="newshelf">Uuden hyllyn nimi</label><input type="text" id="newshelf" autocomplete="off"></div>
     <label class="f" for="body">Teksti</label><textarea id="body" rows="16" spellcheck="false">${t ? esc(t.body) : ''}</textarea>
     <p class="hint">Jokainen rivi on oma kappaleensa. Kursiivi merkitään alaviivoilla: _näin_. Tähti (*) näkyy sellaisenaan.</p>
+    <p class="hint">Aina näkyvä teksti: rivi, joka alkaa merkillä # ja välilyönnillä, on otsikko. {Aaltosulkeissa} oleva teksti näkyy aina eikä muutu alkukirjaimiksi.</p>
     <div class="btnrow"><button type="button" class="b" id="join">Yhdistä katkenneet rivit</button><button type="button" class="b quiet" id="unjoin" hidden>Kumoa yhdistäminen</button></div>
     <p class="hint">PDF:stä kopioidussa tekstissä rivit katkeavat usein kesken kappaleen. Painike yhdistää rivit kappaleiksi; tyhjä rivi jää kappaleiden rajaksi. Tarkista tulos.</p>
     <p class="msg" id="emsg" role="status"></p>`;
